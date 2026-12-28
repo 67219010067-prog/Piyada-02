@@ -1,0 +1,326 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == '67219010067@swdtcmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // ---- Entity Validation Blueprints ----
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'studentCode', 'classroom', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        isOptionalString(data, 'photoURL', 500) &&
+        isOptionalString(data, 'studentCode', 40) &&
+        isOptionalString(data, 'classroom', 80) &&
+        data.role in ['student', 'admin'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLessonProgress(data) {
+      return data.keys().hasAll(['lessonId', 'userId', 'completed', 'completedAt']) &&
+        data.keys().hasOnly(['lessonId', 'userId', 'completed', 'completedAt']) &&
+        isValidId(data.lessonId) &&
+        isValidId(data.userId) &&
+        data.completed is bool &&
+        data.completedAt is timestamp;
+    }
+
+    function isValidLesson(data) {
+      return data.keys().hasAll([
+          'lessonId', 'unitNumber', 'title', 'summary', 'content',
+          'category', 'durationMinutes', 'imageUrl', 'keyPoints',
+          'sandboxType', 'published', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'lessonId', 'unitNumber', 'title', 'summary', 'content',
+          'category', 'durationMinutes', 'imageUrl', 'keyPoints',
+          'sandboxType', 'published', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.lessonId) &&
+        (data.unitNumber is int || data.unitNumber is float) && data.unitNumber >= 1 && data.unitNumber <= 99 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 8000 &&
+        data.category in ['narration', 'color', 'typography', 'composition'] &&
+        (data.durationMinutes is int || data.durationMinutes is float) && data.durationMinutes >= 1 && data.durationMinutes <= 600 &&
+        data.imageUrl is string && data.imageUrl.size() <= 500 &&
+        data.keyPoints is list && data.keyPoints.size() <= 10 &&
+        (data.keyPoints.size() == 0 || (data.keyPoints[0] is string && data.keyPoints[0].size() <= 300)) &&
+        data.sandboxType in ['none', 'color', 'typography', 'grid', 'interpretation'] &&
+        data.published is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'quizType', 'quizTitle',
+          'score', 'correctCount', 'totalQuestions', 'answers', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'quizType', 'quizTitle',
+          'score', 'correctCount', 'totalQuestions', 'answers', 'createdAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        data.quizType in ['pretest', 'posttest', 'unit1', 'unit2', 'unit3', 'unit4'] &&
+        data.quizTitle is string && data.quizTitle.size() >= 1 && data.quizTitle.size() <= 180 &&
+        (data.score is int || data.score is float) && data.score >= 0 && data.score <= 100 &&
+        (data.correctCount is int || data.correctCount is float) && data.correctCount >= 0 && data.correctCount <= 30 &&
+        (data.totalQuestions is int || data.totalQuestions is float) && data.totalQuestions >= 1 && data.totalQuestions <= 30 &&
+        data.correctCount <= data.totalQuestions &&
+        data.answers is list && data.answers.size() <= 30 &&
+        (data.answers.size() == 0 || data.answers[0] is int) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'specimenId', 'specimenTitle',
+          'visualElements', 'focalAndColor', 'meaningMessage', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'specimenId', 'specimenTitle',
+          'visualElements', 'focalAndColor', 'meaningMessage', 'status',
+          'score', 'feedback', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        isValidId(data.specimenId) &&
+        data.specimenTitle is string && data.specimenTitle.size() >= 1 && data.specimenTitle.size() <= 180 &&
+        data.visualElements is string && data.visualElements.size() >= 1 && data.visualElements.size() <= 2000 &&
+        data.focalAndColor is string && data.focalAndColor.size() >= 1 && data.focalAndColor.size() <= 2000 &&
+        data.meaningMessage is string && data.meaningMessage.size() >= 1 && data.meaningMessage.size() <= 2000 &&
+        data.status in ['submitted', 'reviewed'] &&
+        isOptionalNumber(data, 'score', 0, 100) &&
+        isOptionalString(data, 'feedback', 1500) &&
+        (!('reviewedBy' in data) || isValidId(data.reviewedBy)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriber(data) {
+      return data.keys().hasAll(['fullName', 'email', 'level', 'source', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'level', 'source', 'createdAt']) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 200 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.level is string && data.level.size() >= 1 && data.level.size() <= 80 &&
+        data.source in ['form', 'qr'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidIntegrationSettings(data) {
+      return data.keys().hasAll(['appsScriptUrl', 'googleSheetUrl', 'autoSync', 'updatedAt']) &&
+        data.keys().hasOnly(['appsScriptUrl', 'googleSheetUrl', 'autoSync', 'updatedAt']) &&
+        data.appsScriptUrl is string && data.appsScriptUrl.size() <= 500 &&
+        data.googleSheetUrl is string && data.googleSheetUrl.size() <= 500 &&
+        data.autoSync is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+
+    // 1. Admins Registry (RBAC Source of Truth)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdmin(incoming()) &&
+        incoming().uid == adminUid && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // 2. Users Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().role == 'student') ||
+          (incoming().role == 'admin' && isAdmin())
+        );
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studentCode', 'classroom', 'photoURL', 'role', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studentCode', 'classroom', 'photoURL', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // 2a. User Lesson Progress Subcollection (Master Gate)
+      match /progress/{lessonId} {
+        allow get: if isValidId(userId) && isValidId(lessonId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isVerifiedUser() && isValidId(userId) && isValidId(lessonId) &&
+          isOwner(userId) &&
+          isValidLessonProgress(incoming()) &&
+          incoming().lessonId == lessonId &&
+          incoming().userId == userId &&
+          incoming().completedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser() && isValidId(userId) && isValidId(lessonId) &&
+          isOwner(userId) &&
+          isValidLessonProgress(incoming()) &&
+          incoming().lessonId == existing().lessonId &&
+          incoming().userId == existing().userId &&
+          incoming().completedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt']);
+        allow delete: if isValidId(userId) && isValidId(lessonId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 3. Graphic Learning Lessons (Published readable publicly, editable by Admin)
+    match /lessons/{lessonId} {
+      allow get: if isValidId(lessonId) && (resource.data.published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isAdmin() && isValidId(lessonId) && isValidLesson(incoming()) &&
+        incoming().lessonId == lessonId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(lessonId) && isValidLesson(incoming()) &&
+        incoming().lessonId == existing().lessonId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'unitNumber', 'title', 'summary', 'content', 'category',
+          'durationMinutes', 'imageUrl', 'keyPoints', 'sandboxType',
+          'published', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(lessonId);
+    }
+
+    // 4. Quiz Attempts (Pre-test, Post-test, Unit quizzes)
+    match /quizAttempts/{attemptId} {
+      allow get: if isValidId(attemptId) && (isOwner(resource.data.userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(attemptId) && isValidQuizAttempt(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(attemptId);
+    }
+
+    // 5. Graphic Narration Practice Submissions
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (isOwner(resource.data.userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() && isValidId(submissionId) && isValidSubmission(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'submitted' &&
+        !('score' in incoming()) &&
+        !('feedback' in incoming()) &&
+        !('reviewedBy' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(submissionId) && isValidSubmission(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().specimenId == existing().specimenId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin grades or updates submission
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'score', 'feedback', 'reviewedBy', 'updatedAt'
+          ])) ||
+          // Tier 2: Student may revise strictly while status is still 'submitted'
+          (isOwner(existing().userId) && existing().status == 'submitted' &&
+            incoming().status == 'submitted' &&
+            !('score' in incoming()) && !('feedback' in incoming()) && !('reviewedBy' in incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'visualElements', 'focalAndColor', 'meaningMessage', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(submissionId) && (isAdmin() || (isOwner(resource.data.userId) && resource.data.status == 'submitted'));
+    }
+
+    // 6. Email Subscribers (Public create for QR/form signup, PII admin-only read)
+    match /subscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId) && isValidSubscriber(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(subscriberId) && isAdmin();
+    }
+
+    // 7. Integration Settings (Google Apps Script / Sheets — Admin only)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) && isValidIntegrationSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(settingId) && isValidIntegrationSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['appsScriptUrl', 'googleSheetUrl', 'autoSync', 'updatedAt']);
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+  }
+}

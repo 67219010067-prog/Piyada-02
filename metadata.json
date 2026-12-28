@@ -1,0 +1,6 @@
+{
+  "name": "GRAPHIC LEARNING",
+  "description": "เว็บแอปพลิเคชันสอนการบรรยายและแปลความหมายกราฟิก ฝึกทักษะ และประเมินความรู้สำหรับนักเรียนอาชีวศึกษา พร้อมระบบจัดการสำหรับผู้ดูแล",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
